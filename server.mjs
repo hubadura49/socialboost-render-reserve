@@ -25,7 +25,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const client=createClient(secret,{reserve:true,timeoutMs:10000});
  const service=createWakeService({secret,client,processJob:processReserveJob});
  const server=createServer(service);
- server.listen(port,'0.0.0.0',()=>console.log('SocialBoost v4.19 reserve ready; waiting for signed real-job wake requests'));
+ server.listen(port,'0.0.0.0',()=>console.log('SocialBoost v4.19.1 reserve ready; waiting for signed real-job wake requests'));
  let closing=false;
  function stop(){
   if(closing)return;closing=true;service.stop();server.close();

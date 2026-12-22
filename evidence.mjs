@@ -467,3 +467,70 @@ function numericSubject(value){
 }
 
 export {SERVICE_PLATFORMS,normalizeSocialProfile,samePublicProfile,directProfileUrl,bioCodeValid,hasBioCode,extractDirectIdentity};
+
+// v4.19.1 diagnostic only. No output is consulted by extractDirectIdentity
+// or converted into proof. Values read from provider HTML remain internal.
+export function summarizeXPublicHtml(requested,html,code){
+ const valid=typeof html==="string"&&html.length<=DIRECT_HTML_LIMIT&&bioCodeValid(code)&&!!directProfileUrl("x",requested);
+ if(!valid)return {diagnostic_state:"invalid_or_oversized"};
+ const head=parseProfileHtml(html,true);
+ // Extra full parse bounded to small pages to avoid excessive reserve CPU.
+ const fullSkipped=html.length>1048576,full=fullSkipped?null:parseProfileHtml(html);
+ const page=full||head;
+ const codeIn=values=>values.some(v=>hasBioCode(v,code));
+ const metadata={head_parsed:!!head,full_parsed:!!full,full_parse_skipped:fullSkipped};
+ if(page){
+  Object.assign(metadata,{
+   canonical_count:page.canonicals.length,canonical_matches:page.canonicals.filter(v=>samePublicProfile("x",requested,v)).length,
+   og_url_count:page.ogUrls.length,og_url_matches:page.ogUrls.filter(v=>samePublicProfile("x",requested,v)).length,
+   meta_description_count:page.metaDescriptions.length,meta_description_has_code:codeIn(page.metaDescriptions),
+   og_description_count:page.ogDescriptions.length,og_description_has_code:codeIn(page.ogDescriptions),
+   twitter_description_count:page.twitterDescriptions.length,twitter_description_has_code:codeIn(page.twitterDescriptions),
+   item_description_count:page.itemDescriptions.length,item_description_has_code:codeIn(page.itemDescriptions)
+  });
+ }
+ const structured={jsonld_scripts:0,parsed_jsonld:0,profile_pages:0,matching_main_entity_urls:0,main_entity_descriptions:0,any_main_entity_description_has_code:false,matching_entity_description_has_code:false};
+ for(const script of page?.scripts||[]){
+  if(script.type!=="application/ld+json")continue;
+  structured.jsonld_scripts++;
+  const data=jsonObject(script.raw);
+  if(!data||typeof data!=="object")continue;
+  structured.parsed_jsonld++;
+  const docs=Array.isArray(data)?data:(Array.isArray(data["@graph"])?data["@graph"]:[data]);
+  if(docs.length>100)continue;
+  for(const doc of docs){
+   if(!doc||!profileType(doc["@type"],"ProfilePage"))continue;
+   structured.profile_pages++;
+   const main=doc.mainEntity;
+   if(!main||Array.isArray(main)||typeof main!=="object")continue;
+   const matches=samePublicProfile("x",requested,main.url);
+   if(matches)structured.matching_main_entity_urls++;
+   if(profileDescription(main.description)!==null){
+    structured.main_entity_descriptions++;
+    if(hasBioCode(main.description,code)){
+     structured.any_main_entity_description_has_code=true;
+     if(matches)structured.matching_entity_description_has_code=true;
+    }
+   }
+  }
+ }
+ // Fixed-name textual indicators are diagnostic hints, not parsed proof.
+ // Never emit an HTML snippet, title, handle, code, URL, provider JSON or token.
+ const hints={
+  initial_state_marker:/\b__INITIAL_STATE__\b/.test(html),
+  profile_page_marker:/"@type"\s*:\s*"(?:https?:\/\/schema\.org\/)?ProfilePage"/.test(html),
+  json_description_field:/"description"\s*:/.test(html),
+  screen_name_field:/"screen_name"\s*:/.test(html),
+  user_description_selector:/data-testid\s*=\s*["']UserDescription["']/i.test(html),
+  login_route_marker:/\/i\/flow\/login\b|\/account\/login\b/.test(html),
+  jsonld_marker:/application\/ld\+json/i.test(html)
+ };
+ // Detect literal code under a few fixed candidate JSON field names. These
+ // are only hints because arbitrary script text may include unrelated users.
+ const fields={description_has_literal_code:false,bio_has_literal_code:false,profile_bio_has_literal_code:false};
+ const candidates=/"(description|bio|profile_bio)"\s*:\s*"((?:[^"\\]|\\.){0,20000})"/g;
+ for(const m of html.matchAll(candidates)){
+  if(m[2].includes(code))fields[m[1]+"_has_literal_code"]=true;
+ }
+ return {diagnostic_state:"ok",html_chars:html.length,raw_code_present:html.includes(code),...metadata,structured,hints,fields};
+}

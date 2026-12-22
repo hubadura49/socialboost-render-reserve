@@ -1,5 +1,5 @@
 // Generated bounded public HTTP reader; never accept partial pages.
-import {directProfileUrl,normalizeSocialProfile,samePublicProfile,extractDirectIdentity,bioCodeValid,hasBioCode} from "./evidence.mjs";
+import {directProfileUrl,normalizeSocialProfile,samePublicProfile,extractDirectIdentity,bioCodeValid,hasBioCode,summarizeXPublicHtml} from "./evidence.mjs";
 const NATIVE_DIRECT_LIMIT=4194304;
 const directAvailable=(_env,p,v)=>!!directProfileUrl(p,v);
 async function readBoundedHtml(response){
@@ -45,6 +45,14 @@ async function readDirectPublicBio(env,platform,profile,diagnostic={}){
    if(!res.ok){await res.body?.cancel().catch(()=>{});diagnostic.reason="http_error";return null}
    if(!/^text\/html(?:\s*;|$)/i.test(res.headers.get("Content-Type")||"")||!res.body){await res.body?.cancel().catch(()=>{});diagnostic.reason="fetch_or_parse_error";return null;} const html=await readBoundedHtml(res);if(html===null){diagnostic.reason="body_unavailable_or_limit";return null;}
    const identity=extractDirectIdentity(platform,target,html);
+   // X-only extra observability, on the already-fetched complete HTTP 200
+   // document. A diagnostic exception must not affect verification.
+   if(platform==="x"&&!identity){
+    try{
+     const summary={html_bytes:Buffer.byteLength(html,"utf8"),...summarizeXPublicHtml(target,html,diagnostic.challenge)};
+     console.log("X BIO diagnostic v4.19.1 "+JSON.stringify(summary));
+    }catch{console.log("X BIO diagnostic v4.19.1 diagnostic_failed");}
+   }
    diagnostic.reason=identity?"description_found":"no_supported_description";
    return identity;
   }
@@ -55,6 +63,6 @@ async function readDirectPublicBio(env,platform,profile,diagnostic={}){
 
 export async function directInspect(platform,profile,code){
  if(!bioCodeValid(code)||!directProfileUrl(platform,profile))return {state:"unavailable",reason:"direct_disabled_or_invalid_profile",http_status:null};
- const d={},identity=await readDirectPublicBio({},platform,profile,d),status=d.http_status??null;
+ const d=platform==="x"?{challenge:code}:{},identity=await readDirectPublicBio({},platform,profile,d),status=d.http_status??null;
  return identity?hasBioCode(identity.description,code)?{state:"verified",reason:"description_found",http_status:200,canonical:identity.canonical,subject:identity.subject}:{state:"not_found",reason:"not_found",http_status:200}:{state:"unavailable",reason:d.reason||"fetch_or_parse_error",http_status:status};
 }
