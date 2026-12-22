@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: socialboost-bio-reserve
+    runtime: node
+    plan: free
+    buildCommand: npm ci --ignore-scripts && npm test
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: BIO_RESERVE_SECRET
+        sync: false
